@@ -440,6 +440,10 @@ small foreground service:
 **Options › Open Amazon's home screen** pauses the takeover until another app is
 opened.
 
+## Night warmth (optional)
+
+Home follows the Warmth slider of the companion quick settings app by reading the setting `dumbtv_warmth` (0 to 1000). It multiplies its own colors on the GPU, so blacks stay black. If the setting is missing or 0 (the default) nothing changes and no layer is added.
+
 ## Build it yourself
 
 Needs JDK 17 and the Android SDK (`platforms;android-25`, `build-tools`). There is

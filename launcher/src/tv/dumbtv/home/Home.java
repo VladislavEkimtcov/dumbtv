@@ -225,6 +225,7 @@ public final class Home extends Activity {
                 : io.submit(() -> Recent.times(this));
         tv = (TvInputManager) getSystemService(Context.TV_INPUT_SERVICE);
         setContentView(build());
+        Warm.follow(root); // night warmth from the quick settings sidebar; no-op until it sets one
 
         IntentFilter f = new IntentFilter();
         f.addAction(Intent.ACTION_PACKAGE_ADDED);
