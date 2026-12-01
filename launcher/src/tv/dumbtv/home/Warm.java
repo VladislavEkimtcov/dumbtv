@@ -9,6 +9,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.view.View;
+import android.view.ViewGroup;
 
 import java.util.WeakHashMap;
 
@@ -24,6 +25,10 @@ import java.util.WeakHashMap;
  * when the key is absent) to {@link #MAX} (full warmth, about 2700 K). Apps call
  * {@link #follow(View)} once on the root of each window they own. At 0 the view is left exactly as
  * it was, with no layer and no filter.
+ *
+ * A SurfaceView can't be warmed this way (a filtered layer above it hides it): use
+ * {@link #watch} and multiply {@link #gains} in its own shader, and {@link #followChildren} for
+ * the views around it.
  *
  * One source file, kept in livingroom-tv/tools/warmlib/Warm.java and stamped into each app with
  * sync.sh. Don't edit the copies.
@@ -82,6 +87,39 @@ public final class Warm {
             return Settings.Global.putInt(c.getContentResolver(), KEY, clamp(permille));
         } catch (SecurityException e) {
             return false;
+        }
+    }
+
+    /** Called on the main thread with the current {@link #KEY} value. */
+    public interface Listener {
+        void onWarmth(int permille);
+    }
+
+    /**
+     * For code that draws with its own GL shader (a SurfaceView can't sit under a filtered layer):
+     * tells the listener the current value now and after every change, until {@link #unwatch}.
+     */
+    public static ContentObserver watch(final Context c, final Listener l) {
+        ContentObserver o = new ContentObserver(new Handler(Looper.getMainLooper())) {
+            @Override
+            public void onChange(boolean selfChange) {
+                l.onWarmth(read(c));
+            }
+        };
+        c.getContentResolver().registerContentObserver(Settings.Global.getUriFor(KEY), false, o);
+        l.onWarmth(read(c));
+        return o;
+    }
+
+    public static void unwatch(Context c, ContentObserver o) {
+        c.getContentResolver().unregisterContentObserver(o);
+    }
+
+    /** {@link #follow} on every child of parent except skip (a SurfaceView that warms itself). */
+    public static void followChildren(ViewGroup parent, View skip) {
+        for (int i = 0; i < parent.getChildCount(); i++) {
+            View v = parent.getChildAt(i);
+            if (v != skip) follow(v);
         }
     }
 
