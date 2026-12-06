@@ -10,15 +10,22 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.graphics.PixelFormat;
+import android.media.tv.TvInputManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.util.Log;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Fire OS keeps HOME bound to Amazon's protected launcher and handles the HOME key before any
@@ -59,13 +66,26 @@ public final class Guard extends AccessibilityService {
     private static final String AMAZON_HOME = "com.amazon.tv.launcher.ui.HomeActivity_vNext";
     static final String AMAZON_QS = "com.amazon.tv.quicksettings.ui";
     static final String ACTION_SETTINGS_KEY = "tv.dumbtv.home.KEY_SETTINGS";
+    static final String ACTION_APP_BUTTON = "tv.dumbtv.home.APP_BUTTON";
     /** From dumbtv quick settings: Amazon's overlay outlived the panel and its own toggle. */
     static final String ACTION_AMAZON_BACK = "tv.dumbtv.home.AMAZON_QS_BACK";
     /** One BACK per overlay: a second one would leave the app or input beneath it. */
     private static final long BACK_DEBOUNCE_MS = 1500;
     private static final long COVER_MAX_MS = 1500;
     private static final long LAUNCH_FALLBACK_MS = 150;
+    private static final long REBOUND_WINDOW_MS = 2500;
+    private static final long REBOUND_COOLDOWN_MS = 120;
+    private static final long REBOUND_SETTLE_MS = 450;
+    private static final long KILL_DELAY_MS = 350;
     private static final long SHOWN_DELAY_MS = Build.VERSION.SDK_INT >= 34 ? 300 : 0;
+    private static final String[] STOCK_BUTTON_PKGS = {
+            "com.amazon.venezia",
+            "com.amazon.firebat",
+            "com.amazon.tv.keypolicymanager",
+            "com.netflix.ninja",
+            "com.disney.disneyplus",
+            "com.amazon.bueller.music",
+    };
 
     private static volatile boolean paused;
     private static Guard running;
@@ -115,6 +135,11 @@ public final class Guard extends AccessibilityService {
     private long amazonBackAt = -BACK_DEBOUNCE_MS;
     private View cover;
     private boolean onAmazonHome;
+    private Intent reboundIntent;
+    private String reboundPkg, reboundClass;
+    private long reboundUntil, reboundFiredAt;
+    private final Runnable clearRebound = this::clearRebound;
+    private final Runnable killStock = this::killStockNow;
 
     /**
      * dumbtv quick settings sends this only after its panel's window is gone and while Amazon's
@@ -139,6 +164,15 @@ public final class Guard extends AccessibilityService {
         }
     };
 
+    private final BroadcastReceiver appButtonReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context c, Intent intent) {
+            String tag = intent == null ? null : intent.getStringExtra("tag");
+            if (tag == null || tag.isEmpty()) return;
+            onAppButton(tag);
+        }
+    };
+
     /** Lets Amazon's home stay on screen until the user leaves it. */
     static void pause() {
         paused = true;
@@ -150,11 +184,16 @@ public final class Guard extends AccessibilityService {
         home(c, 0);
     }
 
-    private static void home(Context c, long delayMs) {
+    private static void launchPending(Context c, int req, Intent i, long delayMs) {
         c.sendBroadcast(Quick.message(c, "CLOSE"));
+        PendingIntent pi = PendingIntent.getActivity(c, req, i, PendingIntent.FLAG_UPDATE_CURRENT,
+                ActivityOptions.makeCustomAnimation(c, 0, 0).toBundle());
         AlarmManager alarms = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
-        alarms.setExact(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + delayMs,
-                launch(c));
+        alarms.setExact(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + delayMs, pi);
+    }
+
+    private static void home(Context c, long delayMs) {
+        launchPending(c, 0, homeIntent(c), delayMs);
     }
 
     /** Drops a queued launch, so it cannot pull the user back after they opened an app. */
@@ -168,11 +207,14 @@ public final class Guard extends AccessibilityService {
         if (running != null) running.uncover();
     }
 
-    private static PendingIntent launch(Context c) {
-        Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+    private static Intent homeIntent(Context c) {
+        return new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
                 .setClass(c, Home.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
-        return PendingIntent.getActivity(c, 0, i, PendingIntent.FLAG_UPDATE_CURRENT,
+    }
+
+    private static PendingIntent launch(Context c) {
+        return PendingIntent.getActivity(c, 0, homeIntent(c), PendingIntent.FLAG_UPDATE_CURRENT,
                 ActivityOptions.makeCustomAnimation(c, 0, 0).toBundle());
     }
 
@@ -205,6 +247,7 @@ public final class Guard extends AccessibilityService {
         registerReceiver(screenOn, new IntentFilter(Intent.ACTION_SCREEN_ON));
         registerReceiver(settingsKeyReceiver, new IntentFilter(ACTION_SETTINGS_KEY));
         registerReceiver(amazonBackReceiver, new IntentFilter(ACTION_AMAZON_BACK));
+        registerReceiver(appButtonReceiver, new IntentFilter(ACTION_APP_BUTTON));
         Filter.watch(this);
     }
 
@@ -213,6 +256,8 @@ public final class Guard extends AccessibilityService {
         cancelRetry();
         handler.removeCallbacks(uncover);
         handler.removeCallbacks(launch);
+        handler.removeCallbacks(clearRebound);
+        handler.removeCallbacks(killStock);
         try {
             unregisterReceiver(screenOn);
         } catch (IllegalArgumentException ignored) {
@@ -223,6 +268,10 @@ public final class Guard extends AccessibilityService {
         }
         try {
             unregisterReceiver(amazonBackReceiver);
+        } catch (IllegalArgumentException ignored) {
+        }
+        try {
+            unregisterReceiver(appButtonReceiver);
         } catch (IllegalArgumentException ignored) {
         }
         if (cover != null) ((WindowManager) getSystemService(WINDOW_SERVICE)).removeView(cover);
@@ -240,6 +289,7 @@ public final class Guard extends AccessibilityService {
             sendBroadcast(Quick.message(this, "AMAZON_WINDOW"));
             return;
         }
+        if (handleReboundWindow(pkg, cls)) return;
         if (!AMAZON.contentEquals(pkg)) {
             if (Quick.isQuickPkg(pkg) || "com.android.systemui".contentEquals(pkg) || "android".contentEquals(pkg)) return;
             boolean own = getPackageName().contentEquals(pkg);
@@ -321,6 +371,129 @@ public final class Guard extends AccessibilityService {
     private void uncover() {
         handler.removeCallbacks(uncover);
         if (cover != null) cover.setVisibility(View.GONE);
+    }
+
+    private void onAppButton(String tag) {
+        Config cfg = Config.get(this);
+        cfg.refresh();
+        String targetId = cfg.get(Config.BUTTON_PREFIX + tag, null);
+        if (targetId == null || targetId.trim().isEmpty()) return;
+        Intent target = resolveButtonTarget(cfg, targetId.trim());
+        if (target == null) {
+            Log.w("dumbtv", "button." + tag + ": no target for " + targetId);
+            return;
+        }
+        cancelRetry();
+        onAmazonHome = false;
+        paused = false;
+        reboundIntent = target;
+        reboundPkg = target.getComponent() != null ? target.getComponent().getPackageName() : target.getPackage();
+        reboundClass = target.getComponent() != null && Input.class.getName().equals(target.getComponent().getClassName())
+                ? Input.class.getName() : null;
+        reboundUntil = SystemClock.uptimeMillis() + REBOUND_WINDOW_MS;
+        reboundFiredAt = 0;
+        handler.removeCallbacks(clearRebound);
+        handler.postDelayed(clearRebound, REBOUND_WINDOW_MS);
+        cover();
+        fireReboundTarget();
+        // If the target was already in front (e.g. pressing its button again), no new window
+        // event arrives for it; drop the cover shortly while keeping the stock-window guard up.
+        if (Input.class.getName().equals(reboundClass) && targetId.trim().equals(Input.currentId())) {
+            handler.postDelayed(uncover, REBOUND_SETTLE_MS);
+        }
+        handler.removeCallbacks(killStock);
+        handler.postDelayed(killStock, KILL_DELAY_MS);
+    }
+
+    private void fireReboundTarget() {
+        if (reboundIntent == null) return;
+        long now = SystemClock.uptimeMillis();
+        if (now - reboundFiredAt < REBOUND_COOLDOWN_MS) return;
+        reboundFiredAt = now;
+        launchPending(this, 1, new Intent(reboundIntent), SHOWN_DELAY_MS);
+    }
+
+    private boolean handleReboundWindow(CharSequence pkg, CharSequence cls) {
+        if (reboundIntent == null) return false;
+        if (SystemClock.uptimeMillis() >= reboundUntil) {
+            clearRebound();
+            return false;
+        }
+        if (Quick.isQuickPkg(pkg) || "com.android.systemui".contentEquals(pkg) || "android".contentEquals(pkg)) {
+            return false;
+        }
+        boolean own = getPackageName().contentEquals(pkg);
+        if (own && View.class.getName().contentEquals(cls)) return false;
+        if (isStockButtonPkg(pkg) && (reboundPkg == null || !reboundPkg.contentEquals(pkg))) {
+            cover();
+            fireReboundTarget();
+            return true;
+        }
+        if (reboundPkg != null && reboundPkg.contentEquals(pkg)
+                && (reboundClass == null || (cls != null && reboundClass.contentEquals(cls)))) {
+            uncover();
+            handler.removeCallbacks(killStock);
+            handler.postDelayed(killStock, KILL_DELAY_MS);
+            return false;
+        }
+        clearRebound();
+        return false;
+    }
+
+    private void clearRebound() {
+        handler.removeCallbacks(clearRebound);
+        reboundIntent = null;
+        reboundPkg = null;
+        reboundClass = null;
+        uncover();
+    }
+
+    private void killStockNow() {
+        String skip = reboundPkg;
+        List<String> list = new ArrayList<>();
+        for (String pkg : STOCK_BUTTON_PKGS) {
+            if (!pkg.equals(skip)) list.add(pkg);
+        }
+        if (list.isEmpty()) return;
+        sendBroadcast(Quick.message(this, "KILL_BG")
+                .putExtra("pkgs", list.toArray(new String[0])));
+    }
+
+    private static boolean isStockButtonPkg(CharSequence pkg) {
+        for (String s : STOCK_BUTTON_PKGS) {
+            if (s.contentEquals(pkg)) return true;
+        }
+        return false;
+    }
+
+    private Intent resolveButtonTarget(Config cfg, String targetId) {
+        TvInputManager tv = (TvInputManager) getSystemService(Context.TV_INPUT_SERVICE);
+        if (tv != null) {
+            for (Item it : Catalog.inputs(this, tv)) {
+                if (it.id.equals(targetId)) {
+                    Intent own = Input.intent(this, cfg, it, Catalog.label(cfg, it));
+                    if (own != null) {
+                        return own.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                                | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                    }
+                    return new Intent(it.intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                            | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+                }
+            }
+        }
+        PackageManager pm = getPackageManager();
+        for (String cat : new String[] {Intent.CATEGORY_LEANBACK_LAUNCHER, Intent.CATEGORY_LAUNCHER}) {
+            Intent query = new Intent(Intent.ACTION_MAIN).addCategory(cat).setPackage(targetId);
+            List<ResolveInfo> matches = pm.queryIntentActivities(query, 0);
+            if (!matches.isEmpty()) {
+                android.content.pm.ActivityInfo ai = matches.get(0).activityInfo;
+                return new Intent(Intent.ACTION_MAIN).addCategory(cat)
+                        .setClassName(ai.packageName, ai.name)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+            }
+        }
+        return null;
     }
 
     @Override

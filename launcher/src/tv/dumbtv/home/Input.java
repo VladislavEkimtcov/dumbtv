@@ -181,6 +181,11 @@ public final class Input extends Activity {
         return instance != null;
     }
 
+    static String currentId() {
+        Input open = instance;
+        return open != null ? open.id : null;
+    }
+
     /**
      * Finishes this screen if it is still around (paused or stopped, not yet destroyed) and has
      * been showing for a while - never a screen that only just opened. Called on Keeper's worker
@@ -221,6 +226,18 @@ public final class Input extends Activity {
         lp.setMargins(dp(56), dp(40), 0, 0);
         root.addView(name, lp);
         setContentView(root);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        String nextId = intent.getStringExtra(EXTRA_ID);
+        if (nextId != null && nextId.equals(id)) {
+            showName();
+            return;
+        }
+        setIntent(intent);
+        recreate();
     }
 
     @Override

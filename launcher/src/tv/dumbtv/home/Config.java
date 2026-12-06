@@ -51,6 +51,11 @@ final class Config {
      * Stops {@code idle_input}: "off", or until an epoch time in ms. Unset or "0" lets it run.
      */
     static final String IDLE_PAUSE = "idle_pause";
+    /**
+     * Optional remote app-button overrides ({@code button.<tag>=<package-or-input-id>}), sent to
+     * {@link Guard} when quick settings spots a Fire OS app-button press. Unset leaves stock.
+     */
+    static final String BUTTON_PREFIX = "button.";
 
     static final class Choice {
         final String key, title;
