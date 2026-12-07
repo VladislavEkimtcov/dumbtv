@@ -73,9 +73,20 @@ public final class Guard extends AccessibilityService {
     private static final long BACK_DEBOUNCE_MS = 1500;
     private static final long COVER_MAX_MS = 1500;
     private static final long LAUNCH_FALLBACK_MS = 150;
-    private static final long REBOUND_WINDOW_MS = 2500;
+    /**
+     * How long after a rebound press a stock window is sent back to the target. Amazon's app store
+     * starts cold on some presses and only then launches the stock app (Prime Video came up 2.9 s
+     * after the press, and its app store page 3.4 s after it, 2026-12-07), so the watch runs well
+     * past that, and each stock window it catches keeps it open {@link #REBOUND_EXTEND_MS} longer.
+     */
+    private static final long REBOUND_WINDOW_MS = 8000;
+    private static final long REBOUND_EXTEND_MS = 4000;
     private static final long REBOUND_COOLDOWN_MS = 120;
+    /** After sending a leftover home, a stock window this soon is still that leftover's doing. */
+    private static final long LEFTOVER_HOLD_MS = 3000;
     private static final long REBOUND_SETTLE_MS = 450;
+    private static final long REBOUND_CHECK_MS = 600;
+    private static final int REBOUND_CHECKS = 3;
     private static final long KILL_DELAY_MS = 350;
     private static final long SHOWN_DELAY_MS = Build.VERSION.SDK_INT >= 34 ? 300 : 0;
     private static final String[] STOCK_BUTTON_PKGS = {
@@ -137,8 +148,29 @@ public final class Guard extends AccessibilityService {
     private boolean onAmazonHome;
     private Intent reboundIntent;
     private String reboundPkg, reboundClass;
-    private long reboundUntil, reboundFiredAt;
+    private long reboundUntil, reboundFiredAt, reboundAt;
+    private String reboundTag;
+    /**
+     * A press leaves Amazon's app store screens under the target: its launch screen, cut short,
+     * and any stock app or install page caught during the watch. BACK out of the target, or the
+     * target crashing, brings them back up, and the launch screen then carries on with the stock
+     * app. From the press until our home is in front again, such a window goes home instead.
+     */
+    private boolean leftovers;
+    private long leftoverHoldUntil;
+    /**
+     * Stock activity windows already sent back in this watch. The first sighting may be part of
+     * the press (a warm app store brings its launch screen forward at +0.3 s, a cold one starts the
+     * stock app or its install page seconds later), so it goes back to the target. A second one
+     * was uncovered: the target went away (BACK, or it crashed), and it goes home.
+     */
+    private final java.util.Set<String> seenStock = new java.util.HashSet<>();
+    /** The last app window seen in front, for a press whose target is already there. */
+    private String frontPkg, frontCls;
     private final Runnable clearRebound = this::clearRebound;
+    private final Runnable reboundFallback = this::fireReboundTarget;
+    private final Runnable reboundCheck = this::checkRebound;
+    private int reboundChecks;
     private final Runnable killStock = this::killStockNow;
 
     /**
@@ -257,6 +289,8 @@ public final class Guard extends AccessibilityService {
         handler.removeCallbacks(uncover);
         handler.removeCallbacks(launch);
         handler.removeCallbacks(clearRebound);
+        handler.removeCallbacks(reboundFallback);
+        handler.removeCallbacks(reboundCheck);
         handler.removeCallbacks(killStock);
         try {
             unregisterReceiver(screenOn);
@@ -289,7 +323,16 @@ public final class Guard extends AccessibilityService {
             sendBroadcast(Quick.message(this, "AMAZON_WINDOW"));
             return;
         }
+        noteFront(pkg, cls);
         if (handleReboundWindow(pkg, cls)) return;
+        if (isStockButtonPkg(pkg) && (leftovers || SystemClock.uptimeMillis() < leftoverHoldUntil)) {
+            leftoverHome(pkg, cls);
+            return;
+        }
+        if (leftovers && getPackageName().contentEquals(pkg) && Home.class.getName().contentEquals(cls)
+                && SystemClock.uptimeMillis() >= leftoverHoldUntil) {
+            leftovers = false;
+        }
         if (!AMAZON.contentEquals(pkg)) {
             if (Quick.isQuickPkg(pkg) || "com.android.systemui".contentEquals(pkg) || "android".contentEquals(pkg)) return;
             boolean own = getPackageName().contentEquals(pkg);
@@ -386,29 +429,101 @@ public final class Guard extends AccessibilityService {
         cancelRetry();
         onAmazonHome = false;
         paused = false;
+        long now = SystemClock.uptimeMillis();
+        reboundTag = tag;
+        reboundAt = now;
+        leftovers = true;
+        seenStock.clear();
         reboundIntent = target;
         reboundPkg = target.getComponent() != null ? target.getComponent().getPackageName() : target.getPackage();
         reboundClass = target.getComponent() != null && Input.class.getName().equals(target.getComponent().getClassName())
                 ? Input.class.getName() : null;
-        reboundUntil = SystemClock.uptimeMillis() + REBOUND_WINDOW_MS;
+        reboundUntil = now + REBOUND_WINDOW_MS;
         reboundFiredAt = 0;
         handler.removeCallbacks(clearRebound);
         handler.postDelayed(clearRebound, REBOUND_WINDOW_MS);
-        cover();
-        fireReboundTarget();
+        Log.i("dumbtv", "button." + tag + " -> " + targetId.trim());
+        fireReboundWhenCovered();
+        scheduleReboundCheck();
         // If the target was already in front (e.g. pressing its button again), no new window
         // event arrives for it; drop the cover shortly while keeping the stock-window guard up.
-        if (Input.class.getName().equals(reboundClass) && targetId.trim().equals(Input.currentId())) {
-            handler.postDelayed(uncover, REBOUND_SETTLE_MS);
-        }
+        boolean inFront = Input.class.getName().equals(reboundClass)
+                ? targetId.trim().equals(Input.currentId())
+                : reboundPkg != null && reboundPkg.equals(frontPkg);
+        if (inFront) handler.postDelayed(uncover, REBOUND_SETTLE_MS);
         handler.removeCallbacks(killStock);
         handler.postDelayed(killStock, KILL_DELAY_MS);
+    }
+
+    private void noteFront(CharSequence pkg, CharSequence cls) {
+        if (AMAZON_QS.contentEquals(pkg) || Quick.isQuickPkg(pkg)
+                || "com.android.systemui".contentEquals(pkg) || "android".contentEquals(pkg)) return;
+        if (getPackageName().contentEquals(pkg) && View.class.getName().contentEquals(cls)) return;
+        frontPkg = pkg.toString();
+        frontCls = cls == null ? null : cls.toString();
+    }
+
+    /**
+     * As {@link #launchWhenCovered}: Android lets the alarm bring the target's task forward only
+     * while the cover is on screen. Fired the moment the cover was asked for, after the target had
+     * uncovered it, the relaunch was refused ("Abort background activity starts", 2026-12-07) and
+     * the install page stayed in front.
+     */
+    private void fireReboundWhenCovered() {
+        handler.removeCallbacks(reboundFallback);
+        if (cover == null) {
+            fireReboundTarget();
+            return;
+        }
+        boolean shown = cover.getVisibility() == View.VISIBLE;
+        cover();
+        if (shown) {
+            fireReboundTarget();
+            return;
+        }
+        cover.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            @Override
+            public boolean onPreDraw() {
+                cover.getViewTreeObserver().removeOnPreDrawListener(this);
+                handler.removeCallbacks(reboundFallback);
+                fireReboundTarget();
+                return true;
+            }
+        });
+        handler.postDelayed(reboundFallback, LAUNCH_FALLBACK_MS);
+    }
+
+    private void scheduleReboundCheck() {
+        reboundChecks = 0;
+        handler.removeCallbacks(reboundCheck);
+        handler.postDelayed(reboundCheck, REBOUND_CHECK_MS);
+    }
+
+    /**
+     * Android refuses a launch now and then even with the cover up (seen once on
+     * 2026-12-07), and a bare app store window may hide a stock activity that sends no event of
+     * its own; so look again at what is in front, and launch the target again while it is stock.
+     */
+    private void checkRebound() {
+        if (reboundIntent == null || frontPkg == null) return;
+        if (frontPkg.equals(reboundPkg) && (reboundClass == null || reboundClass.equals(frontCls))) {
+            uncover();
+            return;
+        }
+        if (!isStockButtonPkg(frontPkg) || ++reboundChecks > REBOUND_CHECKS) return;
+        fireReboundWhenCovered();
+        handler.postDelayed(reboundCheck, REBOUND_CHECK_MS);
     }
 
     private void fireReboundTarget() {
         if (reboundIntent == null) return;
         long now = SystemClock.uptimeMillis();
-        if (now - reboundFiredAt < REBOUND_COOLDOWN_MS) return;
+        if (now - reboundFiredAt < REBOUND_COOLDOWN_MS) {
+            // A stock window right after the last launch may have landed over it: launch again.
+            handler.removeCallbacks(reboundFallback);
+            handler.postDelayed(reboundFallback, REBOUND_COOLDOWN_MS - (now - reboundFiredAt));
+            return;
+        }
         reboundFiredAt = now;
         launchPending(this, 1, new Intent(reboundIntent), SHOWN_DELAY_MS);
     }
@@ -425,23 +540,59 @@ public final class Guard extends AccessibilityService {
         boolean own = getPackageName().contentEquals(pkg);
         if (own && View.class.getName().contentEquals(cls)) return false;
         if (isStockButtonPkg(pkg) && (reboundPkg == null || !reboundPkg.contentEquals(pkg))) {
-            cover();
-            fireReboundTarget();
+            long now = SystemClock.uptimeMillis();
+            boolean activity = cls != null && !cls.toString().startsWith("android.");
+            if (activity && !seenStock.add(pkg + "/" + cls)) {
+                // Not a late launch over the target: the target went away and uncovered this.
+                clearRebound();
+                leftoverHome(pkg, cls);
+                return true;
+            }
+            Log.i("dumbtv", "button." + reboundTag + ": sent back " + pkg + "/" + cls
+                    + " at +" + (now - reboundAt) + " ms");
+            if (reboundUntil - now < REBOUND_EXTEND_MS) {
+                reboundUntil = now + REBOUND_EXTEND_MS;
+                handler.removeCallbacks(clearRebound);
+                handler.postDelayed(clearRebound, REBOUND_EXTEND_MS);
+            }
+            // A stock activity is in front: back to the target at once. A bare window of the app
+            // store (its translucent leftovers flicker on HOME, too) only gets the cover until
+            // the check shows what is really in front.
+            if (activity) fireReboundWhenCovered();
+            else cover();
+            scheduleReboundCheck();
             return true;
         }
-        if (reboundPkg != null && reboundPkg.contentEquals(pkg)
-                && (reboundClass == null || (cls != null && reboundClass.contentEquals(cls)))) {
-            uncover();
-            handler.removeCallbacks(killStock);
-            handler.postDelayed(killStock, KILL_DELAY_MS);
-            return false;
+        if (reboundPkg != null && reboundPkg.contentEquals(pkg)) {
+            if (reboundClass == null || (cls != null && reboundClass.contentEquals(cls))) {
+                uncover();
+                handler.removeCallbacks(killStock);
+                handler.postDelayed(killStock, KILL_DELAY_MS);
+                return false;
+            }
+            // Another window of ours over the input (its label): still the target. Only our home
+            // means the user went somewhere else.
+            if (!(own && Home.class.getName().contentEquals(cls))) return false;
         }
+        Log.i("dumbtv", "button." + reboundTag + ": left for " + pkg + "/" + cls + ", watch ends");
         clearRebound();
         return false;
     }
 
+    /** Covers a leftover stock window and brings our home up over it. */
+    private void leftoverHome(CharSequence pkg, CharSequence cls) {
+        Log.i("dumbtv", "button: leftover " + pkg + "/" + cls + ", going home");
+        leftoverHoldUntil = SystemClock.uptimeMillis() + LEFTOVER_HOLD_MS;
+        cancelRetry();
+        onAmazonHome = false;
+        paused = false;
+        launchWhenCovered();
+    }
+
     private void clearRebound() {
         handler.removeCallbacks(clearRebound);
+        handler.removeCallbacks(reboundCheck);
+        handler.removeCallbacks(reboundFallback);
         reboundIntent = null;
         reboundPkg = null;
         reboundClass = null;
