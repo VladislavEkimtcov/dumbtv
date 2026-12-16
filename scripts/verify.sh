@@ -53,7 +53,9 @@ else
 fi
 
 home=$(front_activity)
-wake=$(dev 'dumpsys power' | sed -n 's/.*mWakefulness=\([A-Za-z]*\).*/\1/p' | head -1)
+power=$(dev 'dumpsys power' | tr -d '\r')
+wake=$(printf '%s\n' "$power" | sed -n 's/.*mWakefulness=\([A-Za-z]*\).*/\1/p' | head -1)
+display=$(printf '%s\n' "$power" | sed -n 's/.*Display Power: state=\([A-Za-z]*\).*/\1/p' | head -1)
 # Android 12 and later read min_futurity from DeviceConfig, not from the global setting.
 if [[ $SDK -ge 31 ]]; then
   futurity=$(dev 'device_config get alarm_manager min_futurity' | tr -d '\r')
@@ -111,28 +113,36 @@ else
   # service is enabled and bound. The only proof is the HOME key itself.
   # Leave the home screen first: a swap that starts while our own activity is
   # still resumed is allowed anyway, and that would hide a takeover that is
-  # broken.
-  [[ $wake == Awake ]] || { dev 'input keyevent KEYCODE_WAKEUP' >/dev/null 2>&1 || true; sleep 2; }
-  dev 'am start -a android.intent.action.MAIN -c android.intent.category.LEANBACK_SETTINGS' >/dev/null 2>&1 || true
-  for i in 1 2 3 4 5 6; do
-    away=$(front_activity)
-    [[ -n $away && $away != tv.dumbtv.home/* ]] && break
-    sleep 1
-  done
-  if [[ -z $away || $away == tv.dumbtv.home/* ]]; then
-    printf '%-10s %-38s %s\n' skip home-key "could not leave the home screen; press HOME to check"
+  # broken. If the TV is off, skip this step instead of waking it.
+  if [[ $wake != Awake || $display == OFF ]]; then
+    if [[ $display == OFF && ( -z $wake || $wake == Awake ) ]]; then
+      state="display OFF"
+    else
+      state=${wake:-unknown}
+    fi
+    printf '%-10s %-38s %s\n' skip home-key "TV is off ($state); press HOME when on to check"
   else
-    dev 'input keyevent KEYCODE_HOME' >/dev/null 2>&1 || true
-    # Amazon's home can show first while the swap is under way.
-    for i in 1 2 3 4 5 6 7 8; do
+    dev 'am start -a android.intent.action.MAIN -c android.intent.category.LEANBACK_SETTINGS' >/dev/null 2>&1 || true
+    for i in 1 2 3 4 5 6; do
+      away=$(front_activity)
+      [[ -n $away && $away != tv.dumbtv.home/* ]] && break
       sleep 1
-      landed=$(front_activity)
-      [[ $landed == tv.dumbtv.home/* ]] && break
     done
-    case $landed in
-      tv.dumbtv.home/*) printf '%-10s %-38s %s\n' ok home-key "HOME lands on $landed" ;;
-      *) printf '%-10s %-38s %s\n' FAIL home-key "HOME lands on ${landed:-unknown}"; fail=1 ;;
-    esac
+    if [[ -z $away || $away == tv.dumbtv.home/* ]]; then
+      printf '%-10s %-38s %s\n' skip home-key "could not leave the home screen; press HOME to check"
+    else
+      dev 'input keyevent KEYCODE_HOME' >/dev/null 2>&1 || true
+      # Amazon's home can show first while the swap is under way.
+      for i in 1 2 3 4 5 6 7 8; do
+        sleep 1
+        landed=$(front_activity)
+        [[ $landed == tv.dumbtv.home/* ]] && break
+      done
+      case $landed in
+        tv.dumbtv.home/*) printf '%-10s %-38s %s\n' ok home-key "HOME lands on $landed" ;;
+        *) printf '%-10s %-38s %s\n' FAIL home-key "HOME lands on ${landed:-unknown}"; fail=1 ;;
+      esac
+    fi
   fi
 fi
 

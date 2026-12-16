@@ -315,6 +315,20 @@ class VerifyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn('skip       home-key', result.stdout)
 
+    def test_home_key_is_skipped_when_tv_is_off_without_waking(self):
+        for power in ['mWakefulness=Asleep\nDisplay Power: state=OFF',
+                      'mWakefulness=Awake\nDisplay Power: state=OFF']:
+            with self.subTest(power=power):
+                result, calls = self.run_verify(self.modern(LABEL),
+                                                extra={'dumpsys power': {'out': power}})
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertIn('skip       home-key', result.stdout)
+                self.assertIn('TV is off', result.stdout)
+                self.assertIn('all checks passed', result.stdout)
+                joined = [' '.join(c) for c in calls]
+                self.assertFalse(any('KEYCODE_WAKEUP' in c or 'LEANBACK_SETTINGS' in c or 'KEYCODE_HOME' in c
+                                     for c in joined), joined)
+
     def test_nxdomain_from_a_router_is_blocked(self):
         # Blocky and Unbound answer NXDOMAIN for a denylisted host where
         # personalDNSfilter answers 0.0.0.0; both mean the lookup was filtered.
