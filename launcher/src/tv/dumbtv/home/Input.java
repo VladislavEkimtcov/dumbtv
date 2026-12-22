@@ -45,6 +45,8 @@ public final class Input extends Activity {
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
     private static final String EXTRA_ID = "input", EXTRA_NAME = "name";
     private static final long NAME_MS = 2500, SIGNAL_MS = 6000, RETUNE_MS = 200;
+    /** Null until the input has said something since it was last tuned. */
+    private Boolean hasPicture;
     private static final int FAILED = R.string.input_failed, NO_SIGNAL = R.string.input_no_signal;
     private static final String AMAZON_LIVE_TV = "com.amazon.tv.livetv";
 
@@ -265,6 +267,8 @@ public final class Input extends Activity {
         if (nextId != null && nextId.equals(id)) {
             showName();
             Showing.input(this, id, true);
+            // Pressed again over a missing picture: say so again, nothing else would.
+            if (hasPicture != null) Showing.signal(this, id, hasPicture);
             return;
         }
         setIntent(intent);
@@ -289,6 +293,7 @@ public final class Input extends Activity {
     }
 
     private void tune() {
+        hasPicture = null;
         view.tune(id, TvContract.buildChannelUriForPassthroughInput(id));
         watchSurface();
         // Most input services report why there is no picture; this covers one that stays silent.
@@ -393,7 +398,8 @@ public final class Input extends Activity {
         if (text == null) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         ui.removeCallbacks(noSignal);
-        Showing.signal(this, id, text == null);
+        hasPicture = text == null;
+        Showing.signal(this, id, hasPicture);
         status.setText(text);
         status.setVisibility(text == null ? View.GONE : View.VISIBLE);
     }
