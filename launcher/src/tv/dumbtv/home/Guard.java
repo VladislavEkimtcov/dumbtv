@@ -342,7 +342,14 @@ public final class Guard extends AccessibilityService {
             cancelRetry();
             onAmazonHome = false;
             paused = false;
-            if (!own) arrived(this);
+            if (!own) {
+                arrived(this);
+                Showing.window(this, pkg, cls);
+            } else if (cls != null && Input.class.getName().contentEquals(cls)) {
+                Showing.input(this, Input.currentId(), false);
+            } else if (cls != null && Home.class.getName().contentEquals(cls)) {
+                Showing.home(this);
+            }
             return;
         }
         onAmazonHome = cls != null && AMAZON_HOME.contentEquals(cls);
@@ -451,7 +458,11 @@ public final class Guard extends AccessibilityService {
         boolean inFront = Input.class.getName().equals(reboundClass)
                 ? targetId.trim().equals(Input.currentId())
                 : reboundPkg != null && reboundPkg.equals(frontPkg);
-        if (inFront) handler.postDelayed(uncover, REBOUND_SETTLE_MS);
+        if (inFront) {
+            handler.postDelayed(uncover, REBOUND_SETTLE_MS);
+            // An input tells it itself, from its new intent.
+            if (reboundClass == null) Showing.app(this, reboundPkg, true);
+        }
         handler.removeCallbacks(killStock);
         handler.postDelayed(killStock, KILL_DELAY_MS);
     }

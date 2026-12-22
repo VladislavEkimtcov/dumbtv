@@ -268,6 +268,8 @@ rotate=off
 lock=off
 # on off: the remote's settings button opens dumbtv quick settings, where it is installed
 quick=on
+# unset, or one app's package to tell what is on screen (Showing.java describes the broadcast)
+showing_app=
 # off, or an installed icon pack's package
 icon_pack=off
 icon.com.stremio.one=com.example.iconpack/stremio

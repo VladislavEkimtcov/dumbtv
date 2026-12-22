@@ -264,6 +264,7 @@ public final class Input extends Activity {
         String nextId = intent.getStringExtra(EXTRA_ID);
         if (nextId != null && nextId.equals(id)) {
             showName();
+            Showing.input(this, id, true);
             return;
         }
         setIntent(intent);
@@ -282,6 +283,7 @@ public final class Input extends Activity {
         ((AudioManager) getSystemService(Context.AUDIO_SERVICE))
                 .requestAudioFocus(focus, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
         view.setStreamVolume(1f);
+        Showing.input(this, id, true);
         tune();
         view.requestFocus();
     }
@@ -391,6 +393,7 @@ public final class Input extends Activity {
         if (text == null) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         ui.removeCallbacks(noSignal);
+        Showing.signal(this, id, text == null);
         status.setText(text);
         status.setVisibility(text == null ? View.GONE : View.VISIBLE);
     }
