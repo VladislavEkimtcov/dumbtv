@@ -76,10 +76,11 @@ public final class Guard extends AccessibilityService {
     /**
      * How long after a rebound press a stock window is sent back to the target. Amazon's app store
      * starts cold on some presses and only then launches the stock app (Prime Video came up 2.9 s
-     * after the press, and its app store page 3.4 s after it, 2026-12-07), so the watch runs well
+     * after the press, and its app store page 3.4 s after it, 2026-12-07; the store page 9.2 s
+     * and 10.7 s after it, 2026-12-21, which sent a running input home), so the watch runs well
      * past that, and each stock window it catches keeps it open {@link #REBOUND_EXTEND_MS} longer.
      */
-    private static final long REBOUND_WINDOW_MS = 8000;
+    private static final long REBOUND_WINDOW_MS = 20000;
     private static final long REBOUND_EXTEND_MS = 4000;
     private static final long REBOUND_COOLDOWN_MS = 120;
     /** After sending a leftover home, a stock window this soon is still that leftover's doing. */

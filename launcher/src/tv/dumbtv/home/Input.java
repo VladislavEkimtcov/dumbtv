@@ -20,6 +20,8 @@ import android.os.SystemClock;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -42,7 +44,7 @@ public final class Input extends Activity {
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
     private static final String EXTRA_ID = "input", EXTRA_NAME = "name";
-    private static final long NAME_MS = 2500, SIGNAL_MS = 6000;
+    private static final long NAME_MS = 2500, SIGNAL_MS = 6000, RETUNE_MS = 200;
     private static final int FAILED = R.string.input_failed, NO_SIGNAL = R.string.input_no_signal;
     private static final String AMAZON_LIVE_TV = "com.amazon.tv.livetv";
 
@@ -73,6 +75,34 @@ public final class Input extends Activity {
     private final Runnable hideName = () -> name.animate().alpha(0f).setDuration(250)
             .withEndAction(() -> name.setVisibility(View.GONE)).start();
     private final Runnable noSignal = () -> status(getString(NO_SIGNAL));
+    /** The surface TvView shows the picture on; it makes a new one after each reset. */
+    private SurfaceView picture;
+    private boolean surfaceLost;
+    private final Runnable retune = this::retune;
+    /**
+     * Another activity in front for a moment (Amazon's app store page after a rebound remote
+     * button) can take the surface away and give it back without a stop, so onStart never tunes
+     * again. TvView hands the input service the new surface, but MediaTek's stays black on it
+     * until the next tune, while still reporting a picture (Insignia, 2026-12-21).
+     */
+    private final SurfaceHolder.Callback surface = new SurfaceHolder.Callback() {
+        @Override
+        public void surfaceCreated(SurfaceHolder holder) {
+            if (!surfaceLost) return;
+            surfaceLost = false;
+            ui.removeCallbacks(retune);
+            ui.postDelayed(retune, RETUNE_MS);
+        }
+
+        @Override
+        public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) { }
+
+        @Override
+        public void surfaceDestroyed(SurfaceHolder holder) {
+            surfaceLost = true;
+            ui.removeCallbacks(retune);
+        }
+    };
 
     private final TvView.TvInputCallback watch = new TvView.TvInputCallback() {
         @Override
@@ -252,10 +282,40 @@ public final class Input extends Activity {
         ((AudioManager) getSystemService(Context.AUDIO_SERVICE))
                 .requestAudioFocus(focus, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
         view.setStreamVolume(1f);
-        view.tune(id, TvContract.buildChannelUriForPassthroughInput(id));
+        tune();
         view.requestFocus();
+    }
+
+    private void tune() {
+        view.tune(id, TvContract.buildChannelUriForPassthroughInput(id));
+        watchSurface();
         // Most input services report why there is no picture; this covers one that stays silent.
+        ui.removeCallbacks(noSignal);
         ui.postDelayed(noSignal, SIGNAL_MS);
+    }
+
+    /** The surface came back while this screen was still started: the same session, tuned again. */
+    private void retune() {
+        if (view == null || id == null) return;
+        Log.i("dumbtv", "input " + id + ": surface back, tuning again");
+        tune();
+    }
+
+    private void watchSurface() {
+        SurfaceView now = null;
+        for (int i = 0; i < view.getChildCount() && now == null; i++) {
+            if (view.getChildAt(i) instanceof SurfaceView) now = (SurfaceView) view.getChildAt(i);
+        }
+        if (now == picture) return;
+        unwatchSurface();
+        picture = now;
+        if (now != null) now.getHolder().addCallback(surface);
+    }
+
+    private void unwatchSurface() {
+        if (picture != null) picture.getHolder().removeCallback(surface);
+        picture = null;
+        surfaceLost = false;
     }
 
     /** Releases the input so the TV stops routing it the moment this screen leaves. */
@@ -266,6 +326,7 @@ public final class Input extends Activity {
         ui.removeCallbacksAndMessages(null);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (view != null) {
+            unwatchSurface();
             view.reset();
             ((AudioManager) getSystemService(Context.AUDIO_SERVICE)).abandonAudioFocus(focus);
         }
