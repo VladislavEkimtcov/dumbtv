@@ -17,6 +17,7 @@ import android.media.tv.TvInputManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.View;
@@ -67,6 +68,14 @@ public final class Guard extends AccessibilityService {
     static final String AMAZON_QS = "com.amazon.tv.quicksettings.ui";
     static final String ACTION_SETTINGS_KEY = "tv.dumbtv.home.KEY_SETTINGS";
     static final String ACTION_APP_BUTTON = "tv.dumbtv.home.APP_BUTTON";
+    /**
+     * From dumbtv quick settings, which may read the log: Amazon's own player (its Inputs screen,
+     * Alexa, a device that takes over through HDMI-CEC) tuned to the TV input {@code input}. Its
+     * window alone does not say which.
+     */
+    static final String ACTION_TUNED = "tv.dumbtv.home.TUNED";
+    /** A sound bar that wakes with the TV hears nothing yet at screen-on. */
+    private static final long WOKE_TELL_MS = 8000;
     /** From dumbtv quick settings: Amazon's overlay outlived the panel and its own toggle. */
     static final String ACTION_AMAZON_BACK = "tv.dumbtv.home.AMAZON_QS_BACK";
     /** One BACK per overlay: a second one would leave the app or input beneath it. */
@@ -194,6 +203,19 @@ public final class Guard extends AccessibilityService {
             wokeAt = SystemClock.elapsedRealtime();
             if (Home.inFront) Home.woke();
             else if (!paused && onAmazonHome) launchWhenCovered();
+            handler.removeCallbacks(tellWoke);
+            if (Showing.wanted(Guard.this)) handler.postDelayed(tellWoke, WOKE_TELL_MS);
+        }
+    };
+
+    private final Runnable tellWoke = () -> {
+        if (((PowerManager) getSystemService(POWER_SERVICE)).isInteractive()) Showing.woke(this);
+    };
+
+    private final BroadcastReceiver tunedReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context c, Intent intent) {
+            Showing.input(Guard.this, intent.getStringExtra("input"), true);
         }
     };
 
@@ -281,6 +303,7 @@ public final class Guard extends AccessibilityService {
         registerReceiver(settingsKeyReceiver, new IntentFilter(ACTION_SETTINGS_KEY));
         registerReceiver(amazonBackReceiver, new IntentFilter(ACTION_AMAZON_BACK));
         registerReceiver(appButtonReceiver, new IntentFilter(ACTION_APP_BUTTON));
+        registerReceiver(tunedReceiver, new IntentFilter(ACTION_TUNED));
         Filter.watch(this);
     }
 
@@ -293,6 +316,11 @@ public final class Guard extends AccessibilityService {
         handler.removeCallbacks(reboundFallback);
         handler.removeCallbacks(reboundCheck);
         handler.removeCallbacks(killStock);
+        handler.removeCallbacks(tellWoke);
+        try {
+            unregisterReceiver(tunedReceiver);
+        } catch (IllegalArgumentException ignored) {
+        }
         try {
             unregisterReceiver(screenOn);
         } catch (IllegalArgumentException ignored) {

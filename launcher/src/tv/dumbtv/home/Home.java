@@ -420,7 +420,7 @@ public final class Home extends Activity {
         try {
             Intent own = Input.intent(this, cfg, match, name);
             if (own != null) startActivity(own);
-            else launch(new Intent(match.intent), null);
+            else handOver(match);
             return true;
         } catch (RuntimeException e) {
             Log.w("dumbtv", why + ": could not open " + id, e);
@@ -1430,6 +1430,7 @@ public final class Home extends Activity {
     private void open(Tile t) {
         if (Catalog.isApp(t.kind)) {
             launch(appIntent(t.item), t.item.id);
+            Showing.app(this, t.item.id, true);
             return;
         }
         Intent own = Input.intent(this, cfg, t.item, Catalog.label(cfg, t.item));
@@ -1439,7 +1440,13 @@ public final class Home extends Activity {
         // activity of the task that is already in front only brings that task forward and starts
         // nothing (ActivityStarter.complyActivityFlags), so it is started plainly.
         if (own != null) startActivity(own);
-        else launch(new Intent(t.item.intent), null);
+        else handOver(t.item);
+    }
+
+    /** The TV's own app shows this input; its window would not say which input it is. */
+    private void handOver(Item it) {
+        launch(new Intent(it.intent), null);
+        Showing.input(this, it.id, true);
     }
 
     private void launch(Intent i, String pkg) {

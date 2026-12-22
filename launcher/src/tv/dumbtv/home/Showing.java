@@ -14,7 +14,8 @@ import android.content.pm.PackageManager;
  * {@code input} and the TV input id, {@code app} and the package, or {@code home}. {@code again}
  * marks an input that was just opened or a button pressed for what is already in front, which
  * the receiver should act on even if it thinks nothing changed. {@code signal} says whether the
- * open input ({@code id}) has a picture ({@code on}).
+ * open input ({@code id}) has a picture ({@code on}). {@code wake} comes a little after the
+ * screen came on, when devices that wake with the TV can hear again: nothing new is on screen.
  */
 final class Showing {
     static final String CONF = "showing_app";
@@ -34,6 +35,15 @@ final class Showing {
 
     static void home(Context c) {
         tell(c, "home", "", false);
+    }
+
+    static boolean wanted(Context c) {
+        return target(c) != null;
+    }
+
+    static void woke(Context c) {
+        String to = target(c);
+        if (to != null) c.sendBroadcast(message(to, "wake", ""));
     }
 
     /**
