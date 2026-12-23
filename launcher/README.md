@@ -270,6 +270,10 @@ lock=off
 quick=on
 # unset, or one app's package to tell what is on screen (Showing.java describes the broadcast)
 showing_app=
+# unset, or input ids (comma-separated) whose media keys go to showing_app instead of the input
+showing_keys=
+# the same for the arrows and OK (KeyLink.java describes how the app gets them)
+showing_pointer=
 # off, or an installed icon pack's package
 icon_pack=off
 icon.com.stremio.one=com.example.iconpack/stremio

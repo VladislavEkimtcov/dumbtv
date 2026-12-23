@@ -197,9 +197,15 @@ public final class Guard extends AccessibilityService {
         }
     };
 
-    private final BroadcastReceiver screenOn = new BroadcastReceiver() {
+    private final BroadcastReceiver screenChange = new BroadcastReceiver() {
         @Override
         public void onReceive(Context c, Intent i) {
+            boolean on = Intent.ACTION_SCREEN_ON.equals(i.getAction());
+            Showing.screen(Guard.this, on);
+            if (!on) {
+                handler.removeCallbacks(tellWoke);
+                return;
+            }
             wokeAt = SystemClock.elapsedRealtime();
             if (Home.inFront) Home.woke();
             else if (!paused && onAmazonHome) launchWhenCovered();
@@ -299,7 +305,9 @@ public final class Guard extends AccessibilityService {
         lp.windowAnimations = 0;
         ((WindowManager) getSystemService(WINDOW_SERVICE)).addView(view, lp);
         cover = view;
-        registerReceiver(screenOn, new IntentFilter(Intent.ACTION_SCREEN_ON));
+        IntentFilter screen = new IntentFilter(Intent.ACTION_SCREEN_ON);
+        screen.addAction(Intent.ACTION_SCREEN_OFF);
+        registerReceiver(screenChange, screen);
         registerReceiver(settingsKeyReceiver, new IntentFilter(ACTION_SETTINGS_KEY));
         registerReceiver(amazonBackReceiver, new IntentFilter(ACTION_AMAZON_BACK));
         registerReceiver(appButtonReceiver, new IntentFilter(ACTION_APP_BUTTON));
@@ -322,7 +330,7 @@ public final class Guard extends AccessibilityService {
         } catch (IllegalArgumentException ignored) {
         }
         try {
-            unregisterReceiver(screenOn);
+            unregisterReceiver(screenChange);
         } catch (IllegalArgumentException ignored) {
         }
         try {

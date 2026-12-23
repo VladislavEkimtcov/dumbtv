@@ -74,6 +74,7 @@ public final class Input extends Activity {
     private TextView name, status;
     private String id;
     private boolean backDown;
+    private KeyLink keys;
     private final Runnable hideName = () -> name.animate().alpha(0f).setDuration(250)
             .withEndAction(() -> name.setVisibility(View.GONE)).start();
     private final Runnable noSignal = () -> status(getString(NO_SIGNAL));
@@ -288,6 +289,8 @@ public final class Input extends Activity {
                 .requestAudioFocus(focus, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
         view.setStreamVolume(1f);
         Showing.input(this, id, true);
+        keys = new KeyLink(this, id);
+        keys.open();
         tune();
         view.requestFocus();
     }
@@ -330,6 +333,8 @@ public final class Input extends Activity {
     @SuppressWarnings("deprecation")
     protected void onStop() {
         backDown = false;
+        if (keys != null) keys.close();
+        keys = null;
         ui.removeCallbacksAndMessages(null);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (view != null) {
@@ -341,6 +346,12 @@ public final class Input extends Activity {
     }
 
     @Override
+    public void onWindowFocusChanged(boolean has) {
+        super.onWindowFocusChanged(has);
+        if (!has && keys != null) keys.clear();
+    }
+
+    @Override
     protected void onDestroy() {
         if (instance == this) instance = null;
         super.onDestroy();
@@ -348,11 +359,12 @@ public final class Input extends Activity {
 
     /**
      * BACK leaves; Menu opens the quick settings panel where it is installed (and the home screen
-     * is not locked), otherwise it shows the input's name again, as Info does. Other keys go to the
-     * input.
+     * is not locked), otherwise it shows the input's name again, as Info does. Media keys and
+     * arrows go to the showing_app where home.conf says so ({@link KeyLink}). Other keys go to the input.
      */
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
+        if (keys != null && keys.take(e)) return true;
         switch (e.getKeyCode()) {
             case KeyEvent.KEYCODE_BACK:
                 if (e.getAction() == KeyEvent.ACTION_DOWN) {

@@ -163,5 +163,7 @@ elif words[:2] == ['monkey', '-p']:
     print('Events injected: 1')
 elif command == 'ps -A -o NAME':
     print('NAME')
+elif command == 'dumpsys power':
+    print('  mWakefulness=' + state.get('wakefulness', 'Awake'))
 elif command == 'dumpsys activity activities':
     print('  mResumedActivity: ActivityRecord{1 u0 tv.dumbtv.home/.Home t1}')

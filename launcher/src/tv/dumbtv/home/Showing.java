@@ -16,6 +16,7 @@ import android.content.pm.PackageManager;
  * the receiver should act on even if it thinks nothing changed. {@code signal} says whether the
  * open input ({@code id}) has a picture ({@code on}). {@code wake} comes a little after the
  * screen came on, when devices that wake with the TV can hear again: nothing new is on screen.
+ * {@code asleep} and {@code awake} come as the screen goes off and on.
  */
 final class Showing {
     static final String CONF = "showing_app";
@@ -44,6 +45,11 @@ final class Showing {
     static void woke(Context c) {
         String to = target(c);
         if (to != null) c.sendBroadcast(message(to, "wake", ""));
+    }
+
+    static void screen(Context c, boolean on) {
+        String to = target(c);
+        if (to != null) c.sendBroadcast(message(to, on ? "awake" : "asleep", ""));
     }
 
     /**
@@ -77,7 +83,7 @@ final class Showing {
         c.sendBroadcast(message(to, what, id).putExtra("again", again));
     }
 
-    private static String target(Context c) {
+    static String target(Context c) {
         return Config.get(c).get(CONF, null);
     }
 
