@@ -3,7 +3,8 @@
 # and set_futurity also its dev_sdk.
 
 # Succeeds only when the TV says its screen is on.
-tv_awake() { sh_ dumpsys power 2>/dev/null | tr -d '\r' | grep -q 'mWakefulness=Awake'; }
+# grep reads to the end: with -q it leaves early, and pipefail then calls a TV that is on off.
+tv_awake() { sh_ dumpsys power 2>/dev/null | tr -d '\r' | grep 'mWakefulness=Awake' >/dev/null; }
 
 # Starts dumbtv home at the end of the install.
 #

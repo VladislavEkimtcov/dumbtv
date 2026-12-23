@@ -380,7 +380,7 @@ list_of() { sed 's/#.*//; s/[[:space:]]*$//' "$1" | awk 'NF'; }
 fetch() { curl -fsSL --retry 4 --retry-delay 3 --retry-all-errors --connect-timeout 20 -o "$1" "$2"; }
 # Compare on the first field: list entries carry trailing spaces after comments
 # are stripped, and an exact match would silently fail to protect anything.
-protected_by_policy() { list_of "$(fos never-disable.txt)" | awk '{print $1}' | grep -qx "$1"; }
+protected_by_policy() { list_of "$(fos never-disable.txt)" | awk '{print $1}' | grep -x "$1" >/dev/null; }
 
 # App name for a package, from data/apps.txt. Names may contain spaces, so match
 # the package anywhere in the line and keep whatever precedes it.

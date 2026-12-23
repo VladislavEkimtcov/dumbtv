@@ -36,7 +36,7 @@ total=$(printf '%s\n' "$all" | grep -c . || true)
 
 never_list=$(list_of "$NEVER" | awk '{print $1}')
 
-is_never() { printf '%s\n' "$never_list" | grep -qx "$1"; }
+is_never() { printf '%s\n' "$never_list" | grep -x "$1" >/dev/null; }
 is_third() { printf '%s\n' "$third" | grep -qx "$1"; }
 is_disabled() { printf '%s\n' "$dis" | grep -qx "$1"; }
 

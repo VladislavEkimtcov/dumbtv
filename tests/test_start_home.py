@@ -18,7 +18,9 @@ ROOT = Path(__file__).resolve().parents[1]
 SLEEPY_ADB = r'''#!/usr/bin/env bash
 case "$*" in
   *"get-state"*) echo device ;;
-  *"dumpsys power"*) echo "$*" >> "$LOG"; [[ -f "$AWAKE" ]] && echo "  mWakefulness=Awake" || echo "  mWakefulness=Asleep" ;;
+  *"dumpsys power"*) echo "$*" >> "$LOG"; [[ -f "$AWAKE" ]] && echo "  mWakefulness=Awake" || echo "  mWakefulness=Asleep"
+     # a real one goes on for pages, more than a pipe holds
+     for ((i = 0; i < 3000; i++)); do echo "  Wake Locks: size=0, and more of the same after it"; done ;;
   *"input keyevent"*) echo "$*" >> "$LOG" ;;
   *"am start -W -n tv.dumbtv.home/.Home"*) echo "$*" >> "$LOG"
      while [[ ! -f "$AWAKE" ]]; do sleep 0.2; done; echo "Status: ok" ;;
@@ -53,6 +55,21 @@ class StartHomeTest(unittest.TestCase):
         self.assertLess(took, 10)
         self.assertNotIn("did not draw", result.stdout)
         self.assertFalse(any("keyevent" in line for line in log), log)
+
+    def test_a_tv_that_is_on_is_seen_as_on_under_pipefail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            adb = tmp / "adb"
+            adb.write_text(SLEEPY_ADB)
+            adb.chmod(0o755)
+            script = ('set -euo pipefail; sh_() { "$ADB" shell "$@" </dev/null; }; ADB=$1; source "$2"; '
+                      'tv_awake && echo on || echo off')
+            for word in ("off", "on"):
+                env = dict(os.environ, AWAKE=str(tmp / "awake"), LOG=str(tmp / "log"))
+                result = subprocess.run(["bash", "-c", script, "bash", str(adb), str(ROOT / "scripts" / "home.sh")],
+                                        env=env, capture_output=True, text=True, timeout=60)
+                self.assertEqual(word, result.stdout.strip(), result.stderr)
+                (tmp / "awake").touch()
 
     def test_a_tv_that_falls_asleep_is_not_woken_and_cannot_hang_the_install(self):
         result, took, log = self.start(awake=False, bound="2")

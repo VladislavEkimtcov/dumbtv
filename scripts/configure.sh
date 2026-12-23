@@ -98,12 +98,12 @@ done
 known=$(cat "$DATA"/fireos*/packages.txt "$DATA"/fireos/alexa.txt "$DATA"/fireos*/user-apps.txt 2>/dev/null |
   sed 's/#.*//' | awk 'NF {print $1}')
 for k in $KEEP; do
-  printf '%s\n' $known $EXTRA | grep -qx -- "$k" ||
+  printf '%s\n' $known $EXTRA | grep -x -- "$k" >/dev/null ||
     die "keep entry '$k' is on no list: dumbtv never touches it, so leave it out (or fix the typo)"
 done
 never=$(cat "$DATA"/fireos*/never-disable.txt 2>/dev/null | sed 's/#.*//' | awk 'NF {print $1}')
 for r in $EXTRA; do
-  printf '%s\n' $never | grep -qx -- "$r" &&
+  printf '%s\n' $never | grep -x -- "$r" >/dev/null &&
     die "'$r' keeps the TV working (data/fireos*/never-disable.txt), so dumbtv will not remove it"
 done
 
