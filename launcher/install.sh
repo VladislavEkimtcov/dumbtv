@@ -34,6 +34,9 @@ command -v "$ADB" >/dev/null || { echo "error: adb not found — install Android
 state=$(adb_ get-state 2>/dev/null || true)
 [[ $state == device ]] || { echo "error: no TV connected (adb connect <tv-ip>:5555; set ADB_SERIAL if several)" >&2; exit 1; }
 
+# Starting the home screen can turn the TV on, so nothing is done to one that is off.
+tv_awake || { echo "error: the TV is off (or did not say it is on). Nothing was changed; turn it on and run this again." >&2; exit 1; }
+
 dev_sdk=$(sh_ getprop ro.build.version.sdk | tr -d '\r')
 case $dev_sdk in ''|*[!0-9]*) dev_sdk=28 ;; esac
 

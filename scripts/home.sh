@@ -2,14 +2,16 @@
 # The HOME takeover helpers of launcher/install.sh. They use the caller's sh_ (adb shell),
 # and set_futurity also its dev_sdk.
 
+# Succeeds only when the TV says its screen is on.
+tv_awake() { sh_ dumpsys power 2>/dev/null | tr -d '\r' | grep -q 'mWakefulness=Awake'; }
+
 # Starts dumbtv home at the end of the install.
 #
 # `am start -W` waits until the activity has drawn, and a sleeping TV never draws it, so
-# an install that ran while the TV fell asleep hung for ever. The TV is woken first (a
-# no-op when it is awake), and the wait is bounded, $2 seconds (20 by default).
+# an install that ran while the TV fell asleep hung for ever. So the wait is bounded, $2
+# seconds (20 by default). The TV is never woken for it: people may be asleep next to it.
 start_home() {
   local pid i bound=${2:-20}
-  sh_ input keyevent KEYCODE_WAKEUP >/dev/null 2>&1 || true
   sh_ am start -W -n "$1" >/dev/null 2>&1 &
   pid=$!
   for ((i = 0; i < bound; i++)); do
